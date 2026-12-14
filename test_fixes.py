@@ -324,6 +324,10 @@ def test_static_image_mount() -> None:
     check("API  webserver.c POST /api/kill route calls kill_process()",
           re.search(r'strncmp\(request, "POST /api/kill".*?kill_process\(', ws, re.S) is not None
           and "/* ---- API" not in re.search(r'strncmp\(request, "POST /api/kill".*?kill_process\(', ws, re.S).group(0)[1:])
+    sn = slurp(ROOT / "src" / "sentinel.c")
+    check("API  sentinel.c list_processes uses KERN_PROC_PROC (mib[2] = 8)",
+          re.search(r'int list_processes\(.*?mib\[2\]\s*=\s*8\s*;', sn, re.S) is not None,
+          "PS5 rejects KERN_PROC_ALL (0)")
 
     # --- Makefile ---
     mk = slurp(ROOT / "Makefile")
