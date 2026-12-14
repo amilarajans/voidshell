@@ -564,21 +564,23 @@ int list_processes(process_cb cb, void *ctx)
     size_t  buf_len = 0;
     char   *buf;
     char   *p;
+    char   *end;
     int     count = 0;
 
-    /* sysctl kern.proc.all: mib = {1, 14, 0, 0} */
-    /* The binary uses mib {0x1, 0x15, 0x1500000001} which resolves to
-     * CTL_KERN / KERN_PROC / KERN_PROC_ALL with pid=0 flag.
-     * Simplified here to the standard BSD form.
+    /* sysctl kern.proc.proc: { CTL_KERN (1), KERN_PROC (14), KERN_PROC_PROC (8), 0 }.
+     * PS5 rejects KERN_PROC_ALL (0); KERN_PROC_PROC (8) returns one kinfo_proc per
+     * process with ki_pid at 0x48 and process/thread name at 0x1bf.
      */
     mib[0] = 1;   /* CTL_KERN */
     mib[1] = 14;  /* KERN_PROC */
-    mib[2] = 0;   /* KERN_PROC_ALL */
+    mib[2] = 8;   /* KERN_PROC_PROC */
     mib[3] = 0;
 
     /* First call: get size */
     if (sysctl(mib, 4, NULL, &buf_len, NULL, 0) != 0 || buf_len == 0) return -1;
 
+    /* Leave headroom in case processes spawn between the size query and the read. */
+    buf_len += buf_len / 4 + 4096;
     buf = malloc(buf_len);
     if (!buf) return -1;
 
@@ -589,14 +591,19 @@ int list_processes(process_cb cb, void *ctx)
 
     /* Walk kinfo_proc entries */
     p = buf;
-    while (p < buf + (int)buf_len) {
-        int entry_size = *(int *)p;
-        if (entry_size < 1) break;
+    end = buf + buf_len;
+    while (p < end) {
+        int entry_size;
+        if ((size_t)(end - p) < sizeof(int)) break;
+        entry_size = *(int *)p;
+        if (entry_size < 0x1bf + 1 || (size_t)entry_size > (size_t)(end - p)) break;
 
         /* Process name is at offset 0x1BF (from decompile: (char*)entry + 0x1bf), at most 19 chars */
         char pname[20];
-        memcpy(pname, p + 0x1bf, sizeof(pname) - 1);
-        pname[sizeof(pname) - 1] = '\0';
+        size_t avail = (size_t)entry_size - 0x1bf;
+        size_t copy_len = avail < sizeof(pname) - 1 ? avail : sizeof(pname) - 1;
+        memcpy(pname, p + 0x1bf, copy_len);
+        pname[copy_len] = '\0';
 
         /* PID is at offset 0x48 in kinfo_proc (p->ki_pid) */
         int pid = *(int *)(p + 0x48);
